@@ -62,7 +62,7 @@ The [APOE/ABCA1 evidence checkpoint](data/alzheimers/CHANGELOG.md#alzheimers-sou
 
 ## Analyze an experiment
 
-Choose **Try example** to open a synthetic 120-gene result immediately, then inspect pathways, signed gene changes, threshold sensitivity and overlap groups. Its measurements are invented and remain labeled as an example in both workspaces; the real Reactome memberships and analysis code are shared with uploaded results. **Remove results** returns to the empty form. The example is a demonstration, not an Alzheimer's experiment or scientific evidence.
+From **Explore**, choose **Try RNA-seq example** to run the built-in 120-gene example and open the first pathway by Pathway FDR. Its details identify the measurements as synthetic and offer **Genes** and **Evidence**. The example uses the same pinned Reactome reference as uploads. Choose **Analyze results** to resume existing work or use **Try example** in the empty analysis workspace. **Remove results** clears the example.
 
 1. Open **Analyze results** and choose a UTF-8 CSV or TSV of gene-level differential-expression results.
 2. Provide human gene symbols, Ensembl gene IDs or NCBI Gene IDs (Entrez), `log2FoldChange` and `padj`. Choose the identifier column when several are present; unnamed R row-name columns are supported. The CSV template contains synthetic format examples. Raw counts and duplicate gene identities require preprocessing.
