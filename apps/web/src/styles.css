@@ -137,10 +137,12 @@ p { line-height: 1.65; }
 .project-link:hover { color: var(--ink); }
 .workspace { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 32px; padding: 34px 40px 32px; align-items: start; }
 .workspace[hidden], .analysis-view[hidden] { display: none; }
-.workspace-navigation { display: flex; gap: 6px; padding: 12px 40px 0; }
+.workspace-navigation { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 12px 40px 0; }
+.workspace-tabs { display: flex; gap: 6px; min-width: 0; }
+.workspace-navigation .workspace-example { min-height: 44px; }
 .workspace-tab { display: flex; align-items: center; border-bottom: 2px solid transparent; }
 .workspace-tab[data-active=true] { border-bottom-color: var(--accent); }
-.workspace-tab > button { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 10px; color: var(--muted); font-size: 13px; }
+.workspace-tab > button { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 10px; color: var(--muted); font-size: 13px; white-space: nowrap; }
 .workspace-tab > button[aria-pressed=true] { color: var(--accent); }
 .workspace-tab > button:hover { background: var(--hover-surface); }
 .workspace-tab > .workspace-help-trigger { justify-content: center; width: 44px; padding: 0; font-size: 15px; border-radius: 6px; }
@@ -480,7 +482,8 @@ kbd { flex-shrink: 0; font: 11px ui-monospace, monospace; color: var(--muted); b
 }
 @media (max-width: 600px) {
   .workspace-navigation { padding-inline: 18px; }
-  .workspace-tab > button { padding-inline: 7px; gap: 6px; font-size: 12px; }
+  .workspace-tabs { gap: 4px; }
+  .workspace-tab > button { padding-inline: 6px; gap: 5px; font-size: 12px; }
   .app-header { height: 67px; padding: 0 19px; }
   .brand { font-size: 16px; gap: 8px; letter-spacing: -.5px; }
   .brand svg { width: 25px; }

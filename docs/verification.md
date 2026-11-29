@@ -458,3 +458,9 @@ The source check verified the AD and pDLB case definitions and control selection
 `npm run check:ci` passed 205 Node tests, seven Python tests, typechecks, curation and reference checks, and the production build. `npm run check:ci:security` checked 68 locked packages and reported zero npm advisories and zero exact matches in the pinned indicator feeds.
 
 Chromium 154 verified the comparison from both maps on the production build, including desktop Light, 320 px mobile Dark, and WebGL fallback. The browser checks verified the original citation target and both case counts and estimates, downloaded cited Markdown, and restored focus after dismissal. Each case button selected the exact finding in its map. Browser Back restored the starting selection. Requests stayed on the local preview. The map-switch check confirmed that applied pathway results persisted and displayed the case finding specific to the active map.
+
+## One-click RNA-seq example — 2026-11-29
+
+Chromium opened the first pathway directly from Explore on desktop Light, 320 px mobile Dark, and forced WebGL fallback. The focused lipoprotein pathway showed the synthetic label, Pathway FDR 1.16e-7, and 10 selected of 13 eligible members. The narrow view returned focus to the first pathway row. A simulated reference failure retained the same destination on retry. An interrupted visit retained focus in Explore while the reference finished loading. Pending form edits, a selected file and applied results survived workspace switches. The browser check observed local asset requests and no persisted input.
+
+`npm run check:ci` passed 205 Node tests, seven Python tests, type checks, pinned-reference and curation checks, and the production build. The dependency audit reported zero advisories and the pinned indicator scan found zero exact matches among 68 locked packages.

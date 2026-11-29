@@ -92,6 +92,8 @@ function Explorer({ snapshots, mapComparison }: { snapshots: Record<CollectionId
   const [briefOpen, setBriefOpen] = useState(false);
   const [workspace, setWorkspace] = useState<'explore' | 'analysis'>('explore');
   const [analysisVisited, setAnalysisVisited] = useState(false);
+  const [exampleRequest, setExampleRequest] = useState(0);
+  const [canStartExample, setCanStartExample] = useState(true);
   const [experiment, setExperiment] = useState<ExperimentAnalysis | null>(null);
   const [pathwayOrigin, setPathwayOrigin] = useState<(PathwayOrigin & { fromFinding?: boolean }) | null>(null);
   const pendingPathwayReturn = useRef<PathwayOrigin | null>(null);
@@ -168,6 +170,10 @@ function Explorer({ snapshots, mapComparison }: { snapshots: Record<CollectionId
     setPathwayOrigin(null);
     setAnalysisVisited(true);
     setWorkspace('analysis');
+  }
+  function openExample() {
+    setExampleRequest((request) => request + 1);
+    openAnalysis();
   }
   function recordAnalysis(result: ExperimentAnalysis | null) {
     setExperiment(result);
@@ -342,18 +348,23 @@ function Explorer({ snapshots, mapComparison }: { snapshots: Record<CollectionId
       </header>
 
       <nav className="workspace-navigation" aria-label="Workspace">
-        <div className="workspace-tab" data-active={workspace === 'explore'}>
-          <button aria-pressed={workspace === 'explore'} onClick={() => setWorkspace('explore')}><Icon name="galaxy" size={17} />Explore</button>
-          <WorkspaceHelp workspace="explore" />
+        <div className="workspace-tabs">
+          <div className="workspace-tab" data-active={workspace === 'explore'}>
+            <button aria-pressed={workspace === 'explore'} onClick={() => setWorkspace('explore')}><Icon name="galaxy" size={17} />Explore</button>
+            <WorkspaceHelp workspace="explore" />
+          </div>
+          <div className="workspace-tab" data-active={workspace === 'analysis'}>
+            <button aria-pressed={workspace === 'analysis'} onClick={openAnalysis}><Icon name="analysis" size={17} />Analyze results</button>
+            <WorkspaceHelp workspace="analysis" />
+          </div>
         </div>
-        <div className="workspace-tab" data-active={workspace === 'analysis'}>
-          <button aria-pressed={workspace === 'analysis'} onClick={openAnalysis}><Icon name="analysis" size={17} />Analyze results</button>
-          <WorkspaceHelp workspace="analysis" />
-        </div>
+        {workspace === 'explore' && canStartExample && <button className="primary-button workspace-example" type="button"
+          onClick={openExample}>Try RNA-seq example<Icon name="arrow" size={16} /></button>}
       </nav>
       {analysisVisited && <div className="analysis-view" hidden={workspace !== 'analysis'}>
         <Suspense fallback={<p className="workspace-loading" role="status">Loading analysis…</p>}>
-          <ExperimentWorkspace snapshot={snapshot} onInspectGene={inspectExperimentGene} onInspectFinding={inspectExperimentFinding} onResults={recordAnalysis} />
+          <ExperimentWorkspace snapshot={snapshot} exampleRequest={exampleRequest} onExampleAvailability={setCanStartExample}
+            onInspectGene={inspectExperimentGene} onInspectFinding={inspectExperimentFinding} onResults={recordAnalysis} />
         </Suspense>
       </div>}
       <div className="workspace" hidden={workspace !== 'explore'}>

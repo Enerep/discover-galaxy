@@ -1766,6 +1766,128 @@ def assert_experiment_example(browser, base_url: str, screenshots: Path) -> None
     print('PASS: one-click synthetic example supports keyboard/mobile/themes, reference retry, cutoff/group inspection, cited gene navigation, persistent provenance and replacement with an upload without storage or uploads.')
 
 
+def assert_explore_example(browser, base_url: str, screenshots: Path) -> None:
+    pathway = 'Plasma lipoprotein assembly, remodeling, and clearance'
+    reference = '**/reactome-pathways-*.json'
+    for label, width in [('desktop', 1440), ('mobile', 320), ('fallback', 360)]:
+        mobile = width < 960
+        with browser.new_context(viewport={'width': width, 'height': 900}, is_mobile=mobile, has_touch=mobile,
+                                 color_scheme='dark' if mobile else 'light', reduced_motion='reduce') as context:
+            if label == 'fallback':
+                context.add_init_script("""const getContext = HTMLCanvasElement.prototype.getContext;
+                    HTMLCanvasElement.prototype.getContext = function (type, ...args) {
+                      return type.startsWith('webgl') ? null : getContext.call(this, type, ...args);
+                    };""")
+            page = context.new_page()
+            errors, requests = [], []
+            page.on('pageerror', lambda error: errors.append(str(error)))
+            page.on('request', lambda request: requests.append((request.method, request.url, request.post_data)))
+            page.goto(base_url, wait_until='networkidle')
+            nav = page.get_by_role('navigation', name='Workspace', exact=True)
+            explore = nav.get_by_role('button', name='Explore', exact=True)
+            analyze = nav.get_by_role('button', name='Analyze results', exact=True)
+            shortcut = nav.get_by_role('button', name='Try RNA-seq example', exact=True)
+            workspace = page.get_by_role('main', name='Analyze results', exact=True)
+            expect(shortcut).to_be_in_viewport()
+            assert_touch_target(shortcut)
+            assert_text_contrast(shortcut)
+            assert not any('reactome-pathways' in url for _, url, _ in requests)
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+            if label == 'fallback':
+                expect(page.locator('.fallback-notice')).to_be_visible()
+                page.route(reference, lambda route: route.abort(), times=1)
+            else:
+                page.screenshot(path=str(screenshots / f'explore-example-{label}.png'))
+            shortcut.tap() if mobile else shortcut.press('Enter')
+            expect(analyze).to_have_attribute('aria-pressed', 'true')
+            if label == 'fallback':
+                expect(workspace.get_by_role('alert')).to_contain_text('Unable to load the pathway reference')
+                workspace.get_by_role('button', name='Try example', exact=True).tap()
+
+            heading = workspace.get_by_role('heading', name=pathway, exact=True)
+            detail = workspace.get_by_role('region', name=pathway, exact=True)
+            first_row = workspace.get_by_role('region', name='Pathway results', exact=True).get_by_role('button', name=pathway, exact=True)
+            expect(heading).to_be_focused(timeout=15000)
+            expect(heading).to_be_in_viewport()
+            provenance = detail.get_by_text('Synthetic example · invented measurements', exact=True)
+            expect(provenance).to_be_in_viewport()
+            expect(heading).to_have_accessible_description('Synthetic example · invented measurements')
+            assert_text_contrast(provenance)
+            metrics = detail.locator('.experiment-pathway-metrics')
+            expect(metrics).to_be_in_viewport()
+            expect(metrics).to_contain_text('1.16e-7')
+            expect(metrics).to_contain_text('10 / 13')
+            expect(first_row).to_have_attribute('aria-pressed', 'true')
+            expect(workspace.locator('.experiment-counts dd')).to_have_text(['120', '12', '119', '748'])
+            assert page.url == base_url
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+            if label != 'fallback':
+                page.screenshot(path=str(screenshots / f'explore-example-pathway-{label}.png'))
+            if mobile:
+                detail.get_by_role('button', name='Back to pathways', exact=True).tap()
+                expect(first_row).to_be_focused()
+                expect(first_row).to_be_in_viewport()
+            explore.click()
+            expect(shortcut).to_have_count(0)
+            expect(page.get_by_role('region', name='Active experiment')).to_contain_text('Synthetic example')
+            analyze.click()
+            expect(first_row).to_have_attribute('aria-pressed', 'true')
+
+            if not mobile:
+                form = workspace.get_by_role('form', name='RNA-seq analysis')
+                form.get_by_role('button', name='Remove results', exact=True).click()
+                explore.click()
+                expect(shortcut).to_be_visible()
+                analyze.click()
+                comparison = form.get_by_role('textbox', name='Comparison', exact=True)
+                comparison.fill('Pending contrast')
+                explore.click()
+                expect(shortcut).to_have_count(0)
+                analyze.click()
+                expect(comparison).to_have_value('Pending contrast')
+                comparison.clear()
+                file = form.get_by_label('Human RNA-seq results', exact=True)
+                file.set_input_files({'name': 'pending-qa.csv', 'mimeType': 'text/csv',
+                                      'buffer': b'gene,log2FoldChange,padj\nAPOE,2,0.01\nABCA1,-0.1,0.8\n'})
+                analyze_form = form.get_by_role('button', name='Analyze results', exact=True)
+                expect(analyze_form).to_be_enabled()
+                explore.click()
+                expect(shortcut).to_have_count(0)
+                analyze.click()
+                assert file.evaluate('element => element.files[0].name') == 'pending-qa.csv'
+                comparison.fill('Applied QA contrast')
+                form.get_by_role('checkbox', name='This table contains all tested genes', exact=True).check()
+                analyze_form.click()
+                expect(workspace.get_by_role('heading', name='Applied QA contrast', exact=True)).to_be_visible()
+                explore.click()
+                expect(shortcut).to_have_count(0)
+                expect(page.get_by_role('region', name='Active experiment')).to_contain_text('pending-qa.csv')
+                assert 'Applied QA contrast' not in page.evaluate('JSON.stringify({ ...localStorage, ...sessionStorage })')
+            assert all(method == 'GET' and urlsplit(url).netloc == urlsplit(base_url).netloc and body is None
+                       for method, url, body in requests), requests
+            assert not errors, errors
+
+    # Let a slow reference finish after the visitor has returned to Explore.
+    with browser.new_context(viewport={'width': 1440, 'height': 900}, reduced_motion='reduce') as context:
+        page = context.new_page()
+        requests = []
+        page.route(reference, lambda route: requests.append(route), times=1)
+        page.goto(base_url, wait_until='networkidle')
+        nav = page.get_by_role('navigation', name='Workspace', exact=True)
+        nav.get_by_role('button', name='Try RNA-seq example', exact=True).press('Enter')
+        workspace = page.get_by_role('main', name='Analyze results', exact=True)
+        expect(workspace.get_by_role('button', name='Loading example…', exact=True)).to_be_disabled()
+        expect(workspace.get_by_role('textbox', name='Comparison', exact=True)).to_be_disabled()
+        explore = nav.get_by_role('button', name='Explore', exact=True)
+        explore.press('Enter')
+        expect(explore).to_be_focused()
+        assert len(requests) == 1
+        requests[0].continue_()
+        expect(page.get_by_role('region', name='Active experiment')).to_contain_text('Synthetic example', timeout=15000)
+        expect(explore).to_be_focused()
+    print('PASS: Explore opens the first labeled synthetic pathway on desktop, narrow mobile and fallback, retries in place, and preserves pending work and focus across workspace changes.')
+
+
 def assert_pathway_evidence(browser, base_url: str, screenshots: Path) -> None:
     # Invented measurements exercise library matching; they are not scientific evidence.
     csv = ('gene,log2FoldChange,padj\nMARCO,2,.01\nSCARA5,-3,.02\nAPOB,1.2,.03\n'
@@ -2923,6 +3045,7 @@ def run(base_url: str, executable: str, screenshots: Path, public_ad_table: Path
         assert_identifier_mapping(browser, base_url, screenshots)
         assert_experiment_robustness(browser, base_url, screenshots)
         assert_experiment_example(browser, base_url, screenshots)
+        assert_explore_example(browser, base_url, screenshots)
         assert_experiment_context(browser, base_url, screenshots)
         assert_pathway_evidence(browser, base_url, screenshots)
         assert_pathway_navigation(browser, base_url, screenshots)
