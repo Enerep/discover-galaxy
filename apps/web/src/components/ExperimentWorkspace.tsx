@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ChangeEvent, FormEvent } from 'react';
 import type { Snapshot } from '../lib/types.ts';
 import { ExperimentColumnChoiceError, MAX_EXPERIMENT_BYTES, parseExperiment } from '../lib/experiment.ts';
@@ -31,6 +31,8 @@ export interface PathwayOrigin {
 
 interface Props {
   snapshot: Snapshot;
+  exampleRequest: number;
+  onExampleAvailability: (available: boolean) => void;
   onInspectGene: (gene: string, origin: PathwayOrigin) => void;
   onInspectFinding: (claimId: string, origin: PathwayOrigin) => void;
   onResults: (result: ExperimentAnalysis | null) => void;
@@ -38,6 +40,9 @@ interface Props {
 
 const PAGE_SIZE = 20;
 const MEMBER_PAGE_SIZE = 20;
+const DEFAULT_GENE_FDR = '0.05';
+const DEFAULT_FOLD_CHANGE = '1';
+type ResultFocus = 'results' | 'pathway';
 const integer = (value: number) => value.toLocaleString('en-US');
 const foldChange = (value: number | null) => {
   if (value === null) return 'Not recorded';
@@ -47,11 +52,12 @@ const foldChange = (value: number | null) => {
   return `${value > 0 ? '+' : ''}${formatted}`;
 };
 
-export default function ExperimentWorkspace({ snapshot, onInspectGene, onInspectFinding, onResults }: Props) {
+export default function ExperimentWorkspace({ snapshot, exampleRequest, onExampleAvailability, onInspectGene, onInspectFinding, onResults }: Props) {
   const workspace = useRef<HTMLElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const resultHeading = useRef<HTMLHeadingElement>(null);
   const pathwayListHeading = useRef<HTMLHeadingElement>(null);
+  const pathwayList = useRef<HTMLElement>(null);
   const detailPanel = useRef<HTMLElement>(null);
   const detailHeading = useRef<HTMLHeadingElement>(null);
   const membersHeading = useRef<HTMLHeadingElement>(null);
@@ -60,7 +66,9 @@ export default function ExperimentWorkspace({ snapshot, onInspectGene, onInspect
   const pathwayTrigger = useRef<{ id: string; button: HTMLButtonElement } | null>(null);
   const groupToggle = useRef<HTMLInputElement>(null);
   const readSequence = useRef(0);
-  const pendingResultFocus = useRef(false);
+  const pendingResultFocus = useRef<ResultFocus | null>(null);
+  const exampleDestination = useRef<ResultFocus>('results');
+  const handledExampleRequest = useRef(0);
   const mappingRegion = useRef<HTMLDivElement>(null);
   const pendingMappingFocus = useRef(false);
   const geneReference = useRef<{ table: ExperimentTable; reference: GeneIdentityReference } | null>(null);
@@ -73,8 +81,8 @@ export default function ExperimentWorkspace({ snapshot, onInspectGene, onInspect
   const [analysis, setAnalysis] = useState<ExperimentAnalysis | null>(null);
   const [comparison, setComparison] = useState('');
   const [context, setContext] = useState<ExperimentContext>(() => normalizeExperimentContext());
-  const [geneFdr, setGeneFdr] = useState('0.05');
-  const [minimumFoldChange, setMinimumFoldChange] = useState('1');
+  const [geneFdr, setGeneFdr] = useState(DEFAULT_GENE_FDR);
+  const [minimumFoldChange, setMinimumFoldChange] = useState(DEFAULT_FOLD_CHANGE);
   const [allTestedGenes, setAllTestedGenes] = useState(false);
   const [busy, setBusy] = useState<'reading' | 'analyzing' | null>(null);
   const [error, setError] = useState('');
@@ -88,6 +96,27 @@ export default function ExperimentWorkspace({ snapshot, onInspectGene, onInspect
   const [sensitivityOpen, setSensitivityOpen] = useState(false);
   const robustness = useExperimentRobustness(analysis);
   const reducedMotion = useReducedMotion();
+  const emptyResults = !analysis && !pendingTable && !columnInput;
+  const loadingExample = emptyResults && busy === 'analyzing';
+  const hasDraft = Boolean(comparison || allTestedGenes || geneFdr !== DEFAULT_GENE_FDR || minimumFoldChange !== DEFAULT_FOLD_CHANGE
+    || context.model || context.condition || context.design !== 'unspecified' || context.sampleType !== 'unspecified');
+  const canStartFromExplore = emptyResults && !busy && !hasDraft;
+
+  useLayoutEffect(() => {
+    onExampleAvailability(canStartFromExplore);
+  }, [canStartFromExplore, onExampleAvailability]);
+
+  const startRequestedExample = useEffectEvent(() => {
+    if (!canStartFromExplore) return;
+    reveal(workspace.current);
+    void tryExample('pathway');
+  });
+
+  useEffect(() => {
+    if (exampleRequest === handledExampleRequest.current) return;
+    handledExampleRequest.current = exampleRequest;
+    startRequestedExample();
+  }, [exampleRequest]);
 
   useLayoutEffect(() => {
     if (groupOverlaps) setPage(0);
@@ -102,12 +131,12 @@ export default function ExperimentWorkspace({ snapshot, onInspectGene, onInspect
   }, [mapping, reducedMotion]);
 
   useLayoutEffect(() => {
-    if (!analysis || !pendingResultFocus.current) return;
-    pendingResultFocus.current = false;
-    // Another workspace may have been opened while the reference was loading.
-    if (!workspace.current?.getClientRects().length) return;
-    resultHeading.current?.focus({ preventScroll: true });
-    resultHeading.current?.scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'start' });
+    const target = pendingResultFocus.current;
+    if (!analysis || !target) return;
+    pendingResultFocus.current = null;
+    // reveal skips hidden workspaces if the user moved away during loading.
+    if (target === 'pathway') reveal(detailHeading.current, 'start', detailPanel.current);
+    else reveal(resultHeading.current);
   }, [analysis, reducedMotion]);
 
   const filtered = useMemo(() => {
@@ -211,26 +240,29 @@ export default function ExperimentWorkspace({ snapshot, onInspectGene, onInspect
     } finally { setBusy(null); }
   }
 
-  function applyAnalysis(result: ExperimentAnalysis) {
-    pendingResultFocus.current = true;
+  function applyAnalysis(result: ExperimentAnalysis, destination: ResultFocus = 'results') {
+    const pathway = destination === 'pathway' ? result.pathways[0] : undefined;
+    pendingResultFocus.current = pathway ? 'pathway' : 'results';
     pathwayTrigger.current = null;
     setAnalysis(result); onResults(result);
-    setQuery(''); setPage(0); setMemberPage(0); setPathwayId(null); setSignificantOnly(false);
+    setQuery(''); setPage(0); setMemberPage(0); setPathwayId(pathway?.id ?? null); setSignificantOnly(false);
+    if (pathway) setSort('fdr');
     setGroupOverlaps(false); setSensitivityOpen(false);
   }
 
-  async function tryExample() {
-    if (busy || pendingTable || analysis || columnInput) return;
+  async function tryExample(destination = exampleDestination.current) {
+    if (busy || !emptyResults) return;
+    exampleDestination.current = destination;
     setBusy('analyzing'); setError('');
     try {
       const reference = await loadPathwayReference();
       const table = createExampleExperiment();
       const result = runExperimentAnalysis(table, { comparison: EXAMPLE_COMPARISON, context: EXAMPLE_CONTEXT, allTestedGenes: true,
-        thresholds: { adjustedPMax: 0.05, minAbsLog2FoldChange: 1 } }, reference);
+        thresholds: { adjustedPMax: Number(DEFAULT_GENE_FDR), minAbsLog2FoldChange: Number(DEFAULT_FOLD_CHANGE) } }, reference);
       setPendingTable(table); setComparison(EXAMPLE_COMPARISON); setAllTestedGenes(true);
       setContext({ ...EXAMPLE_CONTEXT });
-      setGeneFdr('0.05'); setMinimumFoldChange('1');
-      applyAnalysis(result);
+      setGeneFdr(DEFAULT_GENE_FDR); setMinimumFoldChange(DEFAULT_FOLD_CHANGE);
+      applyAnalysis(result, destination);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Unable to load the example. Try again.');
     } finally { setBusy(null); }
@@ -238,7 +270,8 @@ export default function ExperimentWorkspace({ snapshot, onInspectGene, onInspect
 
   function clear() {
     ++readSequence.current;
-    pendingResultFocus.current = false;
+    pendingResultFocus.current = null;
+    exampleDestination.current = 'results';
     pendingMappingFocus.current = false;
     pathwayTrigger.current = null;
     if (pendingTable?.isSynthetic) setComparison('');
@@ -276,7 +309,8 @@ export default function ExperimentWorkspace({ snapshot, onInspectGene, onInspect
 
   function backToPathways() {
     const trigger = pathwayTrigger.current;
-    const selectedButton = trigger && trigger.id === selectedPathwayId && trigger.button.getClientRects().length ? trigger.button : null;
+    const selectedButton = trigger && trigger.id === selectedPathwayId && trigger.button.getClientRects().length ? trigger.button
+      : pathwayList.current?.querySelector<HTMLButtonElement>('.experiment-pathway-choice[aria-pressed="true"]');
     reveal(selectedButton ?? pathwayListHeading.current, selectedButton ? 'center' : 'start');
   }
 
@@ -299,21 +333,22 @@ export default function ExperimentWorkspace({ snapshot, onInspectGene, onInspect
   return <main ref={workspace} className="experiment-workspace" id="experiment-workspace" tabIndex={-1} aria-labelledby="experiment-title">
     <div className="experiment-heading"><h1 id="experiment-title">Analyze results</h1>
       <div className="experiment-heading-actions">
-        {!analysis && !pendingTable && !columnInput && <button className="secondary-button" type="button" onClick={tryExample} disabled={busy !== null}>{busy === 'analyzing' ? 'Loading example…' : 'Try example'}</button>}
+        {emptyResults && <button className="secondary-button" type="button" onClick={() => void tryExample()} disabled={busy !== null}>{loadingExample ? 'Loading example…' : 'Try example'}</button>}
         <button className="text-button" type="button" onClick={template}><Icon name="download" size={16} />CSV template</button>
       </div>
     </div>
+    <p className="sr-only" role="status">{loadingExample ? 'Running the synthetic example.' : ''}</p>
     <form className="experiment-input" onSubmit={analyze} aria-label="RNA-seq analysis">
       <label className="experiment-file"><span>Human RNA-seq results</span>
         <input ref={fileInput} type="file" accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values" onChange={chooseFile} disabled={busy !== null} aria-describedby="experiment-format" />
       </label>
       {columnInput && <label><span>Gene identifier column</span><select value={identifierColumn} onChange={(event) => chooseColumn(event.target.value)} disabled={busy !== null} required><option value="">Choose column</option>{columnInput.choices.map(({ index, label }) => <option key={index} value={index}>{label}</option>)}</select></label>}
       <label className="experiment-comparison"><span>Comparison</span>
-        <input value={comparison} onChange={(event) => setComparison(event.target.value)} required maxLength={160} placeholder="Treatment / control" aria-describedby="experiment-contrast" />
+        <input value={comparison} onChange={(event) => setComparison(event.target.value)} required maxLength={160} placeholder="Treatment / control" aria-describedby="experiment-contrast" disabled={loadingExample} />
       </label>
       <span className="sr-only" id="experiment-contrast">Enter the numerator and denominator. Positive log2 fold changes describe higher expression in the numerator.</span>
-      <label><span>Gene FDR</span><input type="number" required min="0" max="1" step="any" value={geneFdr} onChange={(event) => setGeneFdr(event.target.value)} /></label>
-      <label><span>|log₂ fold change|</span><input type="number" required min="0" step="any" value={minimumFoldChange} onChange={(event) => setMinimumFoldChange(event.target.value)} /></label>
+      <label><span>Gene FDR</span><input type="number" required min="0" max="1" step="any" value={geneFdr} onChange={(event) => setGeneFdr(event.target.value)} disabled={loadingExample} /></label>
+      <label><span>|log₂ fold change|</span><input type="number" required min="0" step="any" value={minimumFoldChange} onChange={(event) => setMinimumFoldChange(event.target.value)} disabled={loadingExample} /></label>
       <details className="experiment-input-details experiment-context-input"><summary>Experiment context (optional)</summary>
         <div className="experiment-context-fields">
           <label><span>Tissue or cell model</span><input value={context.model} onChange={(event) => setContext({ ...context, model: event.target.value })} maxLength={MAX_CONTEXT_LENGTH} placeholder="e.g. iPSC-derived microglia" disabled={busy !== null} /></label>
@@ -327,7 +362,7 @@ export default function ExperimentWorkspace({ snapshot, onInspectGene, onInspect
         </div>
       </details>
       {pendingTable?.identifierType === 'ncbi_gene' && <label className="experiment-background"><input type="checkbox" required checked={ncbiGeneIdsConfirmed} onChange={(event) => setNcbiGeneIdsConfirmed(event.target.checked)} disabled={busy !== null} />These are NCBI Gene IDs (Entrez), not row numbers</label>}
-      <label className="experiment-background"><input type="checkbox" required checked={allTestedGenes} onChange={(event) => setAllTestedGenes(event.target.checked)} />This table contains all tested genes</label>
+      <label className="experiment-background"><input type="checkbox" required checked={allTestedGenes} onChange={(event) => setAllTestedGenes(event.target.checked)} disabled={loadingExample} />This table contains all tested genes</label>
       <div className="experiment-run-actions"><button className="primary-button" type="submit" disabled={!pendingTable || busy !== null}>
         {busy === 'analyzing' ? 'Analyzing…' : changed ? 'Apply changes' : 'Analyze results'}<Icon name="arrow" size={16} />
       </button>{(analysis || pendingTable) && <button className="text-button" type="button" onClick={clear} disabled={busy === 'analyzing'}>Remove results</button>}</div>
@@ -353,7 +388,7 @@ export default function ExperimentWorkspace({ snapshot, onInspectGene, onInspect
         <div><dt>Tested pathways</dt><dd>{integer(analysis.pathways.length)}</dd></div>
       </dl>
       <div className="experiment-results-layout">
-        <section className="experiment-pathways" aria-labelledby="experiment-pathways-title">
+        <section className="experiment-pathways" ref={pathwayList} aria-labelledby="experiment-pathways-title">
           <h3 ref={pathwayListHeading} tabIndex={-1} id="experiment-pathways-title">Pathways</h3>
           <div className="experiment-table-tools">
             <label className="experiment-pathway-search"><span className="sr-only">Find pathways</span><input type="search" placeholder="Find pathways" value={query} onChange={(event) => { setQuery(event.target.value); setPage(0); setPathwayId(null); setMemberPage(0); }} /></label>
@@ -388,7 +423,8 @@ export default function ExperimentWorkspace({ snapshot, onInspectGene, onInspect
         </section>
         {selectedPathway && <section className="experiment-pathway-detail" id="experiment-pathway-detail" ref={detailPanel} aria-labelledby="experiment-pathway-title">
           <button className="text-button experiment-back-pathways" type="button" onClick={backToPathways}><Icon name="back" size={16} />Back to pathways</button>
-          <h3 ref={detailHeading} tabIndex={-1} id="experiment-pathway-title">{selectedPathway.name}</h3>
+          <h3 ref={detailHeading} tabIndex={-1} id="experiment-pathway-title" aria-describedby={analysis.table.isSynthetic ? 'experiment-pathway-example' : undefined}>{selectedPathway.name}</h3>
+          {analysis.table.isSynthetic && <p className="experiment-pathway-example" id="experiment-pathway-example">Synthetic example · invented measurements</p>}
           <dl className="experiment-pathway-metrics">
             <div><dt>Pathway FDR</dt><dd>{formatProbability(selectedPathway.adjustedPValue, selectedPathway.logAdjustedPValue)}</dd></div>
             <div><dt>Selected / eligible members</dt><dd>{integer(selectedPathway.overlapSize)} / {integer(selectedPathway.pathwayMeasuredSize)}</dd></div>
