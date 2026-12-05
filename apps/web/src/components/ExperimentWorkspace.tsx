@@ -21,6 +21,7 @@ import { ExperimentContextDetails } from './ExperimentContextDetails.tsx';
 import { PathwayEvidence } from './PathwayEvidence.tsx';
 import { PossibleExplanations } from './PossibleExplanations.tsx';
 import { buildApoeExplanationComparison } from '../lib/experiment-explanations.ts';
+import { buildPathwayResultsCsv } from '../lib/pathway-results-csv.ts';
 import './experiment-workspace.css';
 
 export interface PathwayOrigin {
@@ -51,6 +52,15 @@ const foldChange = (value: number | null) => {
     ? value.toExponential(3) : Number(value.toPrecision(4)).toString();
   return `${value > 0 ? '+' : ''}${formatted}`;
 };
+
+function downloadCsv(filename: string, content: string) {
+  const url = URL.createObjectURL(new Blob([content], { type: 'text/csv;charset=utf-8' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 
 export default function ExperimentWorkspace({ snapshot, exampleRequest, onExampleAvailability, onInspectGene, onInspectFinding, onResults }: Props) {
   const workspace = useRef<HTMLElement>(null);
@@ -284,10 +294,7 @@ export default function ExperimentWorkspace({ snapshot, exampleRequest, onExampl
   }
 
   function template() {
-    const url = URL.createObjectURL(new Blob(['gene,log2FoldChange,padj,data_kind\nAPOE,1.5,0.01,synthetic\nABCA1,-1.2,0.02,synthetic\nTREM2,0.3,0.8,synthetic\n'], { type: 'text/csv;charset=utf-8' }));
-    const link = document.createElement('a');
-    link.href = url; link.download = 'synthetic-rnaseq-format-template.csv'; link.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    downloadCsv('synthetic-rnaseq-format-template.csv', 'gene,log2FoldChange,padj,data_kind\nAPOE,1.5,0.01,synthetic\nABCA1,-1.2,0.02,synthetic\nTREM2,0.3,0.8,synthetic\n');
   }
 
   function reveal(target: HTMLElement | null, block: ScrollLogicalPosition = 'start', scrollTarget = target) {
@@ -389,7 +396,16 @@ export default function ExperimentWorkspace({ snapshot, exampleRequest, onExampl
       </dl>
       <div className="experiment-results-layout">
         <section className="experiment-pathways" ref={pathwayList} aria-labelledby="experiment-pathways-title">
-          <h3 ref={pathwayListHeading} tabIndex={-1} id="experiment-pathways-title">Pathways</h3>
+          <div className="experiment-pathways-heading">
+            <h3 ref={pathwayListHeading} tabIndex={-1} id="experiment-pathways-title">Pathways</h3>
+            {analysis.pathways.length > 0 && <button className="secondary-button" type="button" aria-label="Download CSV of all tested pathways"
+              onClick={() => {
+                const filename = analysis.table.isSynthetic ? 'synthetic-example-pathways.csv' : 'pathway-results.csv';
+                downloadCsv(filename, `\uFEFF${buildPathwayResultsCsv(analysis)}`);
+              }}>
+              <Icon name="download" size={16} />Download CSV
+            </button>}
+          </div>
           <div className="experiment-table-tools">
             <label className="experiment-pathway-search"><span className="sr-only">Find pathways</span><input type="search" placeholder="Find pathways" value={query} onChange={(event) => { setQuery(event.target.value); setPage(0); setPathwayId(null); setMemberPage(0); }} /></label>
             <label><span className="sr-only">Sort pathways</span><select aria-label="Sort pathways" value={sort} onChange={(event) => { setSort(event.target.value); setPage(0); setPathwayId(null); setMemberPage(0); }}>
