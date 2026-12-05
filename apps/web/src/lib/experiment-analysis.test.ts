@@ -12,6 +12,7 @@ import { analyzeThresholdSensitivity, groupOverlappingPathways } from './experim
 import { buildPathwayEvidence, coverageLabel } from './pathway-evidence.ts';
 import { validateGeneIdentityReference } from './gene-identifiers.ts';
 import { buildApoeExplanationComparison } from './experiment-explanations.ts';
+import { buildPathwayResultsCsv } from './pathway-results-csv.ts';
 
 const snapshot = loadDataset(JSON.parse(await readFile(new URL('../../../../data/alzheimers/dataset.json', import.meta.url), 'utf8')));
 const referenceBytes = await readFile(new URL('../../../../data/reference/reactome-pathways.json', import.meta.url));
@@ -19,6 +20,40 @@ const reference = validatePathwayReference(JSON.parse(referenceBytes.toString('u
 // This is an explicitly synthetic workflow fixture, never a public experimental finding.
 const table = () => parseExperiment('gene,log2FoldChange,padj\nAPOE,2,.01\nTREM2,-1.5,.02\nABCA1,.1,.7\nSYNTHETICUNMAPPED,.1,.8\nSYNTHETICINCOMPLETE,NA,NA\n', 'synthetic-workflow.csv');
 const options = () => ({ comparison: 'Synthetic numerator / denominator', allTestedGenes: true, thresholds: { adjustedPMax: 0.05, minAbsLog2FoldChange: 1 } });
+
+test('pathway CSV exports the complete ranked family and applied example provenance', () => {
+  const analysis = runExperimentAnalysis(createExampleExperiment(), { ...options(), comparison: EXAMPLE_COMPARISON }, reference);
+  const before = JSON.stringify(analysis.pathways);
+  const [header, ...rows] = buildPathwayResultsCsv(analysis).trimEnd().split('\r\n');
+  const first = analysis.pathways[0];
+  assert.equal(rows.length, 748);
+  assert.ok(header.startsWith('rank,pathway_id,pathway_name,pathway_fdr,pathway_p_value,selected_hits,eligible_members,'));
+  assert.ok(rows[0].startsWith(`1,"R-HSA-174824","Plasma lipoprotein assembly, remodeling, and clearance",${first.adjustedPValue},${first.pValue},10,13,`));
+  assert.ok(rows[0].endsWith(`,120,12,119,748,0.05,1,"synthetic_example","${EXAMPLE_COMPARISON}","${reference.reference_id}","${reference.source.commit}","${reference.source.sha256}"`));
+  assert.ok(rows.at(-1)!.includes(',1,1,0,'), 'Zero-hit pathways belong to the tested family.');
+  assert.equal(buildPathwayResultsCsv({ ...analysis, pathways: [] }), `${header}\r\n`);
+  assert.equal(JSON.stringify(analysis.pathways), before);
+});
+
+test('pathway CSV preserves underflowed probabilities and escapes spreadsheet-style labels', () => {
+  const genes = Array.from({ length: 2_000 }, (_, index) => `SYNTHETIC${index}`);
+  const rows = genes.map((gene, index) => `${gene},2,${index < 1_000 ? 0.01 : 0.9}`);
+  const input = parseExperiment(['gene,log2FoldChange,padj', ...rows].join('\n'), 'synthetic-csv-fixture.csv');
+  const fixture = {
+    ...reference,
+    reference_id: 'reactome-human-synthetic-csv-fixture',
+    pathways: [{ id: 'R-HSA-9900001', name: 'Synthetic "quoted", pathway Δ', url: 'https://reactome.org/content/detail/R-HSA-9900001', genes: genes.slice(0, 1_000) }],
+  };
+  const analysis = runExperimentAnalysis(input, { ...options(), comparison: '+QA "dose", Δ / control' }, fixture);
+  const first = analysis.pathways[0];
+  assert.equal(first.adjustedPValue, 0);
+  assert.ok(Number.isFinite(first.logAdjustedPValue));
+  const csv = buildPathwayResultsCsv(analysis);
+  const [rawP, fdr] = [formatProbability(0, first.logPValue), formatProbability(0, first.logAdjustedPValue)];
+  assert.match(fdr, /^\d+\.\d+e-\d+$/u);
+  assert.ok(csv.includes(`"Synthetic ""quoted"", pathway Δ","${fdr}","${rawP}",1000,1000,${first.logAdjustedPValue},${first.logPValue}`));
+  assert.ok(csv.includes('"uploaded_results","\'+QA ""dose"", Δ / control"'));
+});
 
 test('human RNA evidence never crosses orthology to borrow mouse perturbation papers or measurements', () => {
   const input = parseExperiment('gene,log2FoldChange,padj\nAPOE,2,.01\nABCA1,-2,.01\n', 'synthetic-human-species-boundary.csv');

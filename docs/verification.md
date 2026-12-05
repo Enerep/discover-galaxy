@@ -464,3 +464,11 @@ Chromium 154 verified the comparison from both maps on the production build, inc
 Chromium opened the first pathway directly from Explore on desktop Light, 320 px mobile Dark, and forced WebGL fallback. The focused lipoprotein pathway showed the synthetic label, Pathway FDR 1.16e-7, and 10 selected of 13 eligible members. The narrow view returned focus to the first pathway row. A simulated reference failure retained the same destination on retry. An interrupted visit retained focus in Explore while the reference finished loading. Pending form edits, a selected file and applied results survived workspace switches. The browser check observed local asset requests and no persisted input.
 
 `npm run check:ci` passed 205 Node tests, seven Python tests, type checks, pinned-reference and curation checks, and the production build. The dependency audit reported zero advisories and the pinned indicator scan found zero exact matches among 68 locked packages.
+
+## Pathway results CSV — 2026-12-05
+
+Chromium saved and parsed the CSV on desktop Light and 320 px mobile Dark with WebGL disabled. It contained all 748 tested pathways from the built-in example. The first pathway matched the on-screen FDR of 1.16e-7 and 10 of 13 eligible members. The CSV retained zero-hit rows, synthetic provenance, applied cutoffs, and the pinned reference ID, commit and source digest.
+
+Search, sorting, overlap groups and pending edits preserved the downloaded bytes. Applying an edited example updated its label and cutoffs. Selecting a replacement file kept the applied example export available, and applying that file produced an uploaded-results CSV. Requests stayed on the local preview, the keyboard download retained focus, and text contrast and touch targets passed in both themes.
+
+`npm run check:ci` passed 207 Node tests, seven Python tests, type checks, pinned-reference and curation checks, and the production build. The new numerical tests checked underflow and spreadsheet text handling. `npm run check:ci:security` reported zero npm advisories and zero exact matches in the pinned indicator feeds across 68 locked packages.
