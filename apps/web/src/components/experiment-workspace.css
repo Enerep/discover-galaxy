@@ -34,7 +34,9 @@
 .experiment-counts dd { margin: 0; color: var(--ink); font-size: 25px; line-height: 1; letter-spacing: -.5px; font-variant-numeric: tabular-nums; }
 .experiment-results-layout { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(300px, 1fr); gap: 32px; align-items: start; }
 .experiment-pathways, .experiment-pathway-detail { min-width: 0; }
-.experiment-pathways > h3 { margin: 0 0 14px; font-size: 19px; font-weight: 550; scroll-margin-top: 20px; }
+.experiment-pathways-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin-bottom: 14px; }
+.experiment-pathways-heading h3 { margin: 0; font-size: 19px; font-weight: 550; scroll-margin-top: 20px; }
+.experiment-pathways-heading .secondary-button { min-height: 44px; }
 .experiment-table-tools { display: grid; grid-template-columns: minmax(0, 1fr) 150px; gap: 10px; margin-bottom: 14px; }
 .experiment-significance { grid-column: 1 / -1; }
 .experiment-table-scroll { max-width: 100%; overflow-x: auto; border: 1px solid var(--border); border-radius: 7px; scrollbar-width: thin; scrollbar-color: var(--scrollbar) transparent; }

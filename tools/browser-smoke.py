@@ -7,6 +7,7 @@ counters are injected into the test browser only; production has no QA hooks.
 
 import argparse
 import base64
+import csv
 import json
 from pathlib import Path
 import re
@@ -1888,6 +1889,114 @@ def assert_explore_example(browser, base_url: str, screenshots: Path) -> None:
     print('PASS: Explore opens the first labeled synthetic pathway on desktop, narrow mobile and fallback, retries in place, and preserves pending work and focus across workspace changes.')
 
 
+def assert_pathway_csv(browser, base_url: str, screenshots: Path) -> None:
+    pinned = json.loads((Path(__file__).resolve().parents[1] / 'data/reference/reactome-pathways.json').read_text())
+    for label, width in [('desktop', 1440), ('mobile-fallback', 320)]:
+        mobile = width < 960
+        with browser.new_context(viewport={'width': width, 'height': 900}, is_mobile=mobile, has_touch=mobile,
+                                 color_scheme='dark' if mobile else 'light', reduced_motion='reduce') as context:
+            if mobile:
+                context.add_init_script("""const getContext = HTMLCanvasElement.prototype.getContext;
+                    HTMLCanvasElement.prototype.getContext = function (type, ...args) {
+                      return type.startsWith('webgl') ? null : getContext.call(this, type, ...args);
+                    };""")
+            page = context.new_page()
+            errors, requests = [], []
+            page.on('pageerror', lambda error: errors.append(str(error)))
+            page.on('request', lambda request: requests.append((request.method, request.url, request.post_data)))
+            page.goto(base_url, wait_until='networkidle')
+            if mobile:
+                expect(page.locator('.fallback-notice')).to_be_visible()
+            nav = page.get_by_role('navigation', name='Workspace', exact=True)
+            nav.get_by_role('button', name='Analyze results', exact=True).click()
+            workspace = page.get_by_role('main', name='Analyze results', exact=True)
+            form = workspace.get_by_role('form', name='RNA-seq analysis', exact=True)
+            download = workspace.get_by_role('button', name='Download CSV of all tested pathways', exact=True)
+            expect(download).to_have_count(0)
+            workspace.get_by_role('button', name='Try example', exact=True).click()
+            expect(download).to_be_visible(timeout=15000)
+            assert_touch_target(download)
+            assert_text_contrast(download)
+
+            def download_rows(filename):
+                with page.expect_download() as pending:
+                    download.tap() if mobile else download.press('Enter')
+                result = pending.value
+                assert result.suggested_filename == filename
+                path = Path(result.path())
+                content = path.read_bytes()
+                assert content.startswith(b'\xef\xbb\xbf') and content.endswith(b'\r\n')
+                with path.open(encoding='utf-8-sig', newline='') as handle:
+                    rows = list(csv.DictReader(handle))
+                assert all(None not in row and None not in row.values() for row in rows)
+                return content, rows
+
+            example_filename = 'synthetic-example-pathways.csv'
+            baseline, rows = download_rows(example_filename)
+            first = rows[0]
+            expect(workspace.locator('.experiment-results-heading')).to_contain_text('Synthetic example · invented measurements')
+            first_row = workspace.get_by_role('region', name='Pathway results', exact=True).locator('tbody tr').first
+            expect(first_row.get_by_role('rowheader')).to_have_text(first['pathway_name'])
+            hits, eligible, rounded_fdr = first_row.locator('td').all_text_contents()
+            assert (first['selected_hits'], first['eligible_members']) == (hits, eligible) == ('10', '13')
+            assert float(f"{float(first['pathway_fdr']):.2e}") == float(rounded_fdr)
+            assert first['pathway_id'] == 'R-HSA-174824'
+            assert [int(row['rank']) for row in rows] == list(range(1, 749))
+            assert len({row['pathway_id'] for row in rows}) == len(rows)
+            assert any(row['selected_hits'] == '0' and row['pathway_fdr'] == '1' for row in rows)
+            provenance = {'eligible_tested_genes': '120', 'selected_genes': '12', 'reference_mapped_genes': '119',
+                          'tested_pathways': '748', 'gene_fdr_cutoff': '0.05', 'min_abs_log2_fold_change': '1',
+                          'data_kind': 'synthetic_example', 'reference_id': pinned['reference_id'],
+                          'reference_source_commit': pinned['source']['commit'], 'reference_source_sha256': pinned['source']['sha256']}
+            assert all(all(row[key] == value for key, value in provenance.items()) for row in rows)
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+            download.evaluate("element => element.parentElement.scrollIntoView({ block: 'start' })")
+            page.screenshot(path=str(screenshots / f'pathway-csv-{label}.png'))
+
+            if not mobile:
+                expect(download).to_be_focused()
+                # View controls and pending form values belong to different state from the applied results.
+                workspace.get_by_role('button', name='Next', exact=True).first.click()
+                workspace.get_by_role('combobox', name='Sort pathways', exact=True).select_option('name')
+                workspace.get_by_role('checkbox', name='Pathway FDR ≤ 0.05', exact=True).check()
+                workspace.get_by_role('checkbox', name='Group overlaps', exact=True).check()
+                expect(workspace.locator('.experiment-pagination').first).to_contain_text('groups', timeout=15000)
+                workspace.get_by_role('searchbox', name='Find pathways', exact=True).fill('qa filter with no matches')
+                expect(workspace.get_by_role('heading', name='No matching pathways', exact=True)).to_be_visible()
+                comparison = form.get_by_role('textbox', name='Comparison', exact=True)
+                contrast = 'QA, "edited" Δ / control'
+                comparison.fill(contrast)
+                form.get_by_role('spinbutton', name='Gene FDR', exact=True).fill('0.02')
+                assert download_rows(example_filename)[0] == baseline
+                form.get_by_role('button', name='Apply changes', exact=True).click()
+                expect(workspace.get_by_role('heading', name=contrast, exact=True)).to_be_visible()
+                applied, edited = download_rows(example_filename)
+                assert applied != baseline
+                assert all(row['comparison'] == contrast and row['gene_fdr_cutoff'] == '0.02'
+                           and row['data_kind'] == 'synthetic_example' for row in edited)
+
+                form.get_by_label('Human RNA-seq results', exact=True).set_input_files({
+                    'name': 'pathway-csv-qa.csv', 'mimeType': 'text/csv',
+                    'buffer': b'gene,log2FoldChange,padj\nAPOE,2,0.01\nABCA1,-0.1,0.8\n'})
+                expect(form.get_by_role('button', name='Apply changes', exact=True)).to_be_enabled()
+                assert download_rows(example_filename)[0] == applied
+                comparison.fill('+QA uploaded contrast')
+                form.get_by_role('checkbox', name='This table contains all tested genes', exact=True).check()
+                form.get_by_role('button', name='Apply changes', exact=True).click()
+                expect(workspace.get_by_role('heading', name='+QA uploaded contrast', exact=True)).to_be_visible()
+                _, uploaded = download_rows('pathway-results.csv')
+                assert uploaded and all(row['comparison'] == "'+QA uploaded contrast" and row['data_kind'] == 'uploaded_results'
+                                        and row['eligible_tested_genes'] == '2' and row['selected_genes'] == '1' for row in uploaded)
+                form.get_by_role('button', name='Remove results', exact=True).click()
+                expect(download).to_have_count(0)
+
+            assert all(method == 'GET' and urlsplit(url).netloc == urlsplit(base_url).netloc and body is None
+                       for method, url, body in requests), requests
+            assert 'uploaded contrast' not in page.evaluate('JSON.stringify({ ...localStorage, ...sessionStorage })')
+            assert not errors, errors
+    print('PASS: browser pathway CSV includes the full applied family and provenance, survives pending changes and view filters, validates replacement uploads, and works on mobile without WebGL or an upload request.')
+
+
 def assert_pathway_evidence(browser, base_url: str, screenshots: Path) -> None:
     # Invented measurements exercise library matching; they are not scientific evidence.
     csv = ('gene,log2FoldChange,padj\nMARCO,2,.01\nSCARA5,-3,.02\nAPOB,1.2,.03\n'
@@ -3046,6 +3155,7 @@ def run(base_url: str, executable: str, screenshots: Path, public_ad_table: Path
         assert_experiment_robustness(browser, base_url, screenshots)
         assert_experiment_example(browser, base_url, screenshots)
         assert_explore_example(browser, base_url, screenshots)
+        assert_pathway_csv(browser, base_url, screenshots)
         assert_experiment_context(browser, base_url, screenshots)
         assert_pathway_evidence(browser, base_url, screenshots)
         assert_pathway_navigation(browser, base_url, screenshots)
